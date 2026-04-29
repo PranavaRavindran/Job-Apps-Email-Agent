@@ -1,0 +1,4 @@
+smolagents
+litellm
+google-api-python-client
+google-auth-oauthlib
