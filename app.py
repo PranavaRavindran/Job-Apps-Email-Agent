@@ -5,6 +5,8 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
+from smolagents import LiteLLMModel
+from smolagents import ToolCallingAgent
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -96,13 +98,98 @@ if __name__ == "__main__":
     service = build("gmail", "v1", credentials=creds)
     emails = fetch_emails(service)
 
+    model = LiteLLMModel(
+        max_tokens=2096,
+        temperature=0.5,
+        model_id="anthropic/claude-sonnet-4-6" # it is possible that this model may be overloaded
+    )
+
+    agent = ToolCallingAgent(
+        model=model,
+        verbosity_level=0,
+        tools=[] ## add your tools here (don't remove final answer)
+    )
+
     print("Emails starting from most recent\n")
 
+    rejection_count = 0
+    interview_request_count = 0
+    submission_confirmation_count = 0
+    follow_up_count = 0
+    miscellaneous_count = 0
+    applications = []
+
     for index, i in enumerate(emails):
-        if i["subject"] or i["from"]:
-            print("Email " + str(index + 1) + ":\nSubject: " + i["subject"] + ", From: " + i["from"] + "\n" + "Body: \n" + i["body"] + "\n")
-            print("-------------------------------------------------------------------------------------------------------------------------\n")
+        category = ""
+        company = ""
+        role = ""
 
+        
+        result = agent.run(f"""You are classifying job application emails. Clasify this email into exactly one of the following categories:
+                           - rejection
+                           - interview request
+                           - submission confirmation
+                           - follow up needed
+                           - miscellaneous
+                           
+                           Collect the company name and role name as well. 
 
+                           Then provide a one sentence explanation.
+                           
+                           Format your response like this:
+                           Category: <category>
+                           Company: <company name>
+                           Role: <role name>
+                           Reason: <one sentence>
+                            
+                           Subject: {i['subject']} 
+                           From: {i['from']} 
+                           Body: {i['body']}""")
+        
+        lines = result.split("\n")
+        for line in lines:
 
+            if line.startswith("Category:"):
+                category = line.replace("Category:", "").strip()
 
+                if category == "rejection":
+                    rejection_count += 1
+                elif category == "interview request":
+                    interview_request_count += 1
+                elif category == "submission confirmation":
+                    submission_confirmation_count += 1
+                elif category == "follow up needed":
+                    follow_up_count += 1
+                elif category == "miscellaneous":
+                    miscellaneous_count += 1
+
+            elif line.startswith("Company:"):
+                company = line.replace("Company:", "").strip()
+
+            elif line.startswith("Role:"):
+                role = line.replace("Role:", "").strip()
+
+        applications.append({"company": company, 
+                             "role": role, 
+                             "category": category
+                             })
+
+        
+        
+        print(f"Email {index + 1}:\n{result}\n")
+
+    grouped_applications = {}
+    for app in applications:
+        cat = app["category"]
+
+        if cat not in grouped_applications:
+            grouped_applications[cat] = []
+
+        grouped_applications[cat].append(app)
+
+    print("===== Job Application Report =====")
+
+    for category, apps in grouped_applications.items():
+        print(category)
+        for app in apps:
+            print(f"- {app['company']}, {app['role']}")
